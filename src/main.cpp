@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/CCMouseDispatcher.hpp>
 #include <Geode/utils/Keyboard.hpp>
 #include <algorithm>
@@ -11,7 +12,11 @@ namespace {
     constexpr float MAX_ZOOM = 50.f;
     constexpr float ZOOM_STEP = 1.2f;   // per scroll notch
 
-    float s_zoom = 1.f;
+    constexpr float SMOOTHNESS = 15.f;  // higher = snappier
+
+    float s_zoom = 1.f;     // what is on screen now
+    float s_target = 1.f;   // where the zoom is heading
+    CCPoint s_anchor;       // screen point being zoomed toward
     bool s_dragging = false;
     CCPoint s_lastMouse;
     CCPoint s_originalPos;
@@ -37,6 +42,7 @@ namespace {
 
     void resetZoom() {
         s_dragging = false;
+        s_target = 1.f;
         if (s_zoom == 1.f) return;
         s_zoom = 1.f;
         if (auto pl = PlayLayer::get()) {
@@ -60,27 +66,40 @@ namespace {
 
         // Trackpads send many small values, mouse wheels send big ones
         float notches = std::clamp(static_cast<float>(amount), -1.f, 1.f);
-        float zoom = std::clamp(s_zoom * std::pow(ZOOM_STEP, notches), 1.f, MAX_ZOOM);
-
-        if (zoom <= 1.001f) {
-            resetZoom();
-            return ListenerResult::Stop;
-        }
+        float target = std::clamp(s_target * std::pow(ZOOM_STEP, notches), 1.f, MAX_ZOOM);
 
         if (s_zoom == 1.f) {
             s_originalPos = pl->getPosition();
             s_originalScale = pl->getScale();
             menu->setVisible(false);
+            s_zoom = 1.0001f; // marks the zoom as active
+        }
+        s_target = target;
+        s_anchor = getMousePos();
+        return ListenerResult::Stop;
+    }
+
+    // Runs every frame, easing the zoom toward its target
+    void stepZoom(float dt) {
+        if (s_zoom == 1.f || s_zoom == s_target) return;
+        auto pl = PlayLayer::get();
+        if (!pl) return;
+
+        float blend = 1.f - std::exp(-SMOOTHNESS * dt);
+        float zoom = s_zoom + (s_target - s_zoom) * blend;
+        if (std::abs(s_target - zoom) < 0.001f * s_target) zoom = s_target;
+
+        if (zoom <= 1.001f && s_target <= 1.001f) {
+            resetZoom();
+            return;
         }
         s_zoom = zoom;
 
         // Zoom toward the cursor: the point under it stays put
-        auto mouse = getMousePos();
-        auto local = pl->convertToNodeSpace(mouse);
+        auto local = pl->convertToNodeSpace(s_anchor);
         pl->setScale(s_originalScale * s_zoom);
-        pl->setPosition(pl->getPosition() + (mouse - pl->convertToWorldSpace(local)));
+        pl->setPosition(pl->getPosition() + (s_anchor - pl->convertToWorldSpace(local)));
         clampToScreen(pl);
-        return ListenerResult::Stop;
     }
 }
 
@@ -136,5 +155,13 @@ class $modify(PauseZoomScroll, CCMouseDispatcher) {
         // the game reports scrolling up as a negative value
         if (onScroll(-y)) return true;
         return CCMouseDispatcher::dispatchScrollMSG(y, x);
+    }
+};
+
+// Called once per rendered frame, even while the level is paused
+class $modify(PauseZoomFrame, CCScheduler) {
+    void update(float dt) {
+        CCScheduler::update(dt);
+        stepZoom(dt);
     }
 };
