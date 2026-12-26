@@ -1,0 +1,12 @@
+{
+    "geode": "6.1.0",
+    "gd": {
+        "win": "2.2091",
+        "mac": "2.2091"
+    },
+    "id": "player.pause-zoom",
+    "name": "Pause Zoom",
+    "version": "v1.0.0",
+    "developer": "player",
+    "description": "Scroll while paused to hide the menu and zoom into the level."
+}

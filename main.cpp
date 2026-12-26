@@ -1,0 +1,133 @@
+#include <Geode/Geode.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/utils/Keyboard.hpp>
+#include <algorithm>
+#include <cmath>
+
+using namespace geode::prelude;
+
+namespace {
+    constexpr float MAX_ZOOM = 10.f;
+    constexpr float ZOOM_STEP = 1.2f;   // per scroll notch
+
+    float s_zoom = 1.f;
+    bool s_dragging = false;
+    CCPoint s_lastMouse;
+    CCPoint s_originalPos;
+    float s_originalScale = 1.f;
+
+    PauseLayer* pauseMenu() {
+        auto scene = CCScene::get();
+        return scene ? scene->getChildByType<PauseLayer>(0) : nullptr;
+    }
+
+    // Keep the zoomed level covering the whole screen (no black edges)
+    void clampToScreen(PlayLayer* pl) {
+        auto win = CCDirector::get()->getWinSize();
+        auto low = pl->convertToWorldSpace({0.f, 0.f});
+        auto high = pl->convertToWorldSpace({win.width, win.height});
+        CCPoint fix{0.f, 0.f};
+        if (low.x > 0.f) fix.x = -low.x;
+        else if (high.x < win.width) fix.x = win.width - high.x;
+        if (low.y > 0.f) fix.y = -low.y;
+        else if (high.y < win.height) fix.y = win.height - high.y;
+        pl->setPosition(pl->getPosition() + fix);
+    }
+
+    void resetZoom() {
+        s_dragging = false;
+        if (s_zoom == 1.f) return;
+        s_zoom = 1.f;
+        if (auto pl = PlayLayer::get()) {
+            pl->setScale(s_originalScale);
+            pl->setPosition(s_originalPos);
+        }
+        if (auto menu = pauseMenu()) menu->setVisible(true);
+    }
+
+    bool onScroll(double amount) {
+        auto pl = PlayLayer::get();
+        auto menu = pauseMenu();
+        if (!pl || !menu || amount == 0.0) return ListenerResult::Propagate;
+
+        // Don't steal scrolling from popups (options, etc.)
+        if (s_zoom == 1.f) {
+            if (CCScene::get()->getChildByType<FLAlertLayer>(0)) return ListenerResult::Propagate;
+            if (amount < 0.0) return ListenerResult::Propagate;
+        }
+
+        // Trackpads send many small values, mouse wheels send big ones
+        float notches = std::clamp(static_cast<float>(amount), -1.f, 1.f);
+        float zoom = std::clamp(s_zoom * std::pow(ZOOM_STEP, notches), 1.f, MAX_ZOOM);
+
+        if (zoom <= 1.001f) {
+            resetZoom();
+            return ListenerResult::Stop;
+        }
+
+        if (s_zoom == 1.f) {
+            s_originalPos = pl->getPosition();
+            s_originalScale = pl->getScale();
+            menu->setVisible(false);
+        }
+        s_zoom = zoom;
+
+        // Zoom toward the cursor: the point under it stays put
+        auto mouse = getMousePos();
+        auto local = pl->convertToNodeSpace(mouse);
+        pl->setScale(s_originalScale * s_zoom);
+        pl->setPosition(pl->getPosition() + (mouse - pl->convertToWorldSpace(local)));
+        clampToScreen(pl);
+        return ListenerResult::Stop;
+    }
+}
+
+$on_mod(Loaded) {
+    ScrollWheelEvent().listen([](double, double y) {
+        return onScroll(y);
+    }).leak();
+
+    // Left-drag to pan while zoomed
+    MouseInputEvent().listen([](MouseInputData& data) {
+        if (data.button != MouseInputData::Button::Left) return ListenerResult::Propagate;
+        if (data.action == MouseInputData::Action::Release) {
+            s_dragging = false;
+            return ListenerResult::Propagate;
+        }
+        if (s_zoom == 1.f || !pauseMenu()) return ListenerResult::Propagate;
+        s_dragging = true;
+        s_lastMouse = getMousePos();
+        return ListenerResult::Stop;
+    }).leak();
+
+    MouseMoveEvent().listen([](int32_t, int32_t) {
+        auto pl = PlayLayer::get();
+        if (s_dragging && pl) {
+            auto mouse = getMousePos();
+            pl->setPosition(pl->getPosition() + (mouse - s_lastMouse));
+            s_lastMouse = mouse;
+            clampToScreen(pl);
+        }
+        return ListenerResult::Propagate;
+    }).leak();
+}
+
+// Undo the zoom whenever the level resumes, restarts, or closes
+class $modify(PauseZoomPlayLayer, PlayLayer) {
+    void resume() {
+        resetZoom();
+        PlayLayer::resume();
+    }
+    void resetLevel() {
+        resetZoom();
+        PlayLayer::resetLevel();
+    }
+    void onQuit() {
+        resetZoom();
+        PlayLayer::onQuit();
+    }
+    void onExit() {
+        resetZoom();
+        PlayLayer::onExit();
+    }
+};
