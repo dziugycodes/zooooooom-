@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/CCMouseDispatcher.hpp>
 #include <Geode/utils/Keyboard.hpp>
 #include <algorithm>
 #include <cmath>
@@ -48,6 +49,7 @@ namespace {
     bool onScroll(double amount) {
         auto pl = PlayLayer::get();
         auto menu = pauseMenu();
+        log::info("scroll {} (level: {}, pause menu: {})", amount, pl != nullptr, menu != nullptr);
         if (!pl || !menu || amount == 0.0) return ListenerResult::Propagate;
 
         // Don't steal scrolling from popups (options, etc.)
@@ -83,10 +85,6 @@ namespace {
 }
 
 $on_mod(Loaded) {
-    ScrollWheelEvent().listen([](double, double y) {
-        return onScroll(y);
-    }).leak();
-
     // Left-drag to pan while zoomed
     MouseInputEvent().listen([](MouseInputData& data) {
         if (data.button != MouseInputData::Button::Left) return ListenerResult::Propagate;
@@ -129,5 +127,14 @@ class $modify(PauseZoomPlayLayer, PlayLayer) {
     void onExit() {
         resetZoom();
         PlayLayer::onExit();
+    }
+};
+
+// Catch the scroll wheel where the game itself handles it
+class $modify(PauseZoomScroll, CCMouseDispatcher) {
+    bool dispatchScrollMSG(float y, float x) {
+        // the game reports scrolling up as a negative value
+        if (onScroll(-y)) return true;
+        return CCMouseDispatcher::dispatchScrollMSG(y, x);
     }
 };
