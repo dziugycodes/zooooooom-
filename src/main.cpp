@@ -8,7 +8,7 @@
 using namespace geode::prelude;
 
 namespace {
-    constexpr float MAX_ZOOM = 10.f;
+    constexpr float MAX_ZOOM = 50.f;
     constexpr float ZOOM_STEP = 1.2f;   // per scroll notch
 
     float s_zoom = 1.f;
